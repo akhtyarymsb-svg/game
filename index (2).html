@@ -1,0 +1,388 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>حارس الفانوس</title>
+<meta name="claude:search" content="لعبة رعب وهروب ثلاثية الأبعاد من منظور الشخص الأول. يجمع اللاعب ثلاثة تروس في متاهة مظلمة ويتفادى حارساً آلياً يحمل فانوساً ثم يهرب من الباب. 3D stealth horror escape maze game.">
+<link href="https://fonts.googleapis.com/css2?family=Reem+Kufi:wght@500;700&display=swap" rel="stylesheet">
+<style>
+:root{--ink:#0d1620;--paper:#e6ecef;--amber:#ffb341;color-scheme:dark}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--ink);color:var(--paper);font-family:'Reem Kufi',Tahoma,sans-serif;touch-action:none;user-select:none;-webkit-user-select:none}
+canvas{display:block}
+#hud{position:fixed;top:0;left:0;right:0;padding:calc(env(safe-area-inset-top,0px) + 12px) 16px 0;display:flex;justify-content:space-between;font-size:18px;pointer-events:none;text-shadow:0 1px 4px #000}
+#msg{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:24px;background:rgba(13,22,32,.88)}
+h1{font-size:46px;margin:0;color:var(--amber)}
+p{max-width:30em;line-height:1.8}
+button{font:inherit;font-size:22px;padding:10px 36px;border:0;border-radius:6px;background:var(--amber);color:var(--ink)}
+#stick{position:fixed;width:90px;height:90px;border:2px solid #fff5;border-radius:50%;display:none;pointer-events:none}
+</style>
+</head>
+<body>
+<div id="hud"><span id="g"></span><span id="s"></span><span id="l"></span></div>
+<div id="stick"></div>
+<div style="position:fixed;right:12px;bottom:calc(env(safe-area-inset-bottom,0px) + 90px);display:flex;flex-direction:column;gap:10px"><button id="c">انحنِ</button><button id="q">ارمِ</button></div>
+<div id="dark" style="position:fixed;inset:0;display:none;pointer-events:none;background:repeating-linear-gradient(#000 0 9vh,transparent 9vh 11vh)"></div>
+<button id="h" style="position:fixed;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom,0px) + 24px);display:none">اختبئ</button>
+<div id="msg">
+<h1 id="t">ذو العين الواحدة</h1>
+<p id="d">أنت محبوس في مخزن قديم. اجمع التروس الخمسة المخبأة في الأدراج (فتحها يُصدر ضجيجاً)، والترس الأخير في القبو. ثم اسرق المفتاح من حزامه من الخلف وأنت منحنٍ (C). ارمِ الزجاجات لإلهائه (Q) ثم عُد إلى الباب الأحمر. إذا رآك صاحب العصا فابتعد عن نظره ثم ادخل إحدى الخزانات (زر «اختبئ» أو مفتاح E).<br>الهاتف: اسحب يسار الشاشة للمشي ويمينها للنظر.<br>الحاسوب: WASD للمشي، والأسهم أو سحب الفأرة للنظر.</p>
+<button id="m" style="margin-bottom:10px;font-size:18px">المستوى: سهل</button><button id="b">ابدأ اللعب</button>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const MAP=[
+"###############",
+"#P...#...#..G.#",
+"#.............#",
+"#....#...#....#",
+"#....#...#....#",
+"##.####.####.##",
+"#....#...#....#",
+"#.............#",
+"#G...#...#...G#",
+"##.####.####.##",
+"#....#...#....#",
+"#.............#",
+"#....#...#....#",
+"#....#...#..K.#",
+"#######.#######","#######.#######","#######.#######",
+"#.............#","#..#.......#..#","#.............#","#..#.......#..#","#.............#","###############"];
+const S=4,N=15,$=id=>document.getElementById(id);
+const wall=(x,z)=>!MAP[z]||MAP[z][x]!=='.'&&!'PGK'.includes(MAP[z][x]);
+const cell=v=>Math.round(v/S);
+const R=new THREE.WebGLRenderer({antialias:true});
+R.setPixelRatio(Math.min(devicePixelRatio,2));document.body.prepend(R.domElement);
+const sc=new THREE.Scene();sc.background=new THREE.Color(0x070a0d);sc.fog=new THREE.Fog(0x070a0d,4,28);
+const cam=new THREE.PerspectiveCamera(75,1,.1,60);cam.rotation.order='YXZ';
+const size=()=>{R.setSize(innerWidth,innerHeight);cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix()};
+addEventListener('resize',size);size();
+sc.add(new THREE.HemisphereLight(0x8fa0b8,0x2a1c10,.35));
+const torch=new THREE.PointLight(0xfff2dd,.6,13);sc.add(torch);
+const mat=c=>new THREE.MeshLambertMaterial({color:c});
+function planks(base,rx,ry){const c=document.createElement('canvas');c.width=c.height=256;const k=c.getContext('2d');k.fillStyle=base;k.fillRect(0,0,256,256);
+ for(let i=0;i<8;i++){const x=i*32;k.fillStyle=i%2?'#0002':'#ffffff0d';k.fillRect(x,0,32,256);k.fillStyle='#1a0e06';k.fillRect(x,0,3,256);k.fillRect(x,(i*97)%256,32,3);
+  for(let j=0;j<9;j++){k.fillStyle='#0003';k.fillRect(x+5+Math.random()*24,Math.random()*256,1,20+Math.random()*60)}}
+ const t=new THREE.CanvasTexture(c);t.wrapS=t.wrapT=THREE.RepeatWrapping;t.repeat.set(rx,ry);return new THREE.MeshLambertMaterial({map:t})}
+function mesh(geo,m,x,y,z,p=sc){const o=new THREE.Mesh(geo,m);o.position.set(x,y,z);p.add(o);return o}
+const floor=mesh(new THREE.PlaneGeometry(N*S,N*S,N,N),planks('#7a5534',15,15),28,0,28);floor.rotation.x=-Math.PI/2;floor.scale.y=56/60;floor.position.z=26;
+const ceil=mesh(new THREE.PlaneGeometry(N*S,N*S,N,N),planks('#3b2a1c',15,15),28,4,28);ceil.rotation.x=Math.PI/2;
+const box=new THREE.BoxGeometry(S,4,S),walls=[planks('#6b4a30',1,1),planks('#5c3f29',1,1)],band=mat(0x2c1c0f),bg=new THREE.BoxGeometry(S+.06,.2,S+.06);
+let start,guardStarts=[],free=[];
+MAP.forEach((r,z)=>[...r].forEach((c,x)=>{
+ if(c==='#'){const w=mesh(box,walls[(x+z)%2],x*S,z<14?2:0,z*S);if(z>=14)w.scale.y=2;else mesh(bg,band,x*S,1,z*S)}
+ else{free.push([x,z]);if(c==='P')start=[x,z];if(c==='G')guardStarts.push([x,z])}
+}));
+const door=mesh(new THREE.BoxGeometry(2.4,3.2,.2),mat(0x9b2d25),start[0]*S,1.6,start[1]*S-1.92);
+const gears=Array.from({length:10},()=>{
+ const g=new THREE.Group(),m=new THREE.MeshBasicMaterial({color:0xffb341});
+ mesh(new THREE.TorusGeometry(.35,.12,8,20),m,0,0,0,g);
+ for(let i=0;i<8;i++){const a=i*Math.PI/4,t=mesh(new THREE.BoxGeometry(.16,.22,.16),m,Math.cos(a)*.52,Math.sin(a)*.52,0,g);t.rotation.z=a-Math.PI/2}
+ g.scale.setScalar(.6);sc.add(g);return g});
+const lamps=[];for(const x of [2.5,7,11.5])for(const z of [2.5,7,11]){mesh(new THREE.BoxGeometry(.9,.15,.9),new THREE.MeshBasicMaterial({color:0xffe9b0}),x*S,3.9,z*S);const l=new THREE.PointLight(0xffc070,.3,11);l.position.set(x*S,3.4,z*S);sc.add(l);lamps.push(l)}
+const wood=mat(0x7a4a25),dk=mat(0x3a2210);
+const closets=[[4,1],[6,4],[10,6],[4,12],[13,10],[1,6]].map(([x,z])=>{const g=new THREE.Group();g.position.set(x*S,0,z*S);sc.add(g);
+ mesh(new THREE.BoxGeometry(1.5,3,1),wood,0,1.5,0,g);
+ for(const f of [-.51,.51]){mesh(new THREE.BoxGeometry(.06,2.7,.04),dk,0,1.5,f,g);for(const k of [-.18,.18])mesh(new THREE.SphereGeometry(.07),glowM(0xd9b45a),k,1.5,f,g)}
+ return g});
+function glowM(c){return new THREE.MeshBasicMaterial({color:c})}
+for(const [x,z] of [[1,4],[8,1],[13,4],[6,13],[1,10],[13,12],[8,8]])for(const [a,b] of [[0,0],[.9,.3]])mesh(new THREE.CylinderGeometry(.45,.4,1.1,10),dk,x*S+a-.4,.55,z*S+b);
+const furn=[],cloth=mat(0x6e2f2a),sheet=mat(0xb8ad95);
+free.forEach(([x,z])=>{
+ const w=[[1,0],[-1,0],[0,1],[0,-1]].filter(([a,b])=>wall(x+a,z+b));
+ if(z>=14||!w.length||(x*7+z*3)%3||(x===1&&z===1)||closets.some(c=>c.position.x===x*S&&c.position.z===z*S))return;
+ if(w.length>1&&w[0][0]===-w[1][0]&&w[0][1]===-w[1][1])return;
+ const [a,b]=w[0],g=new THREE.Group();g.position.set(x*S+a*1.35,0,z*S+b*1.35);g.rotation.y=Math.atan2(a,b);sc.add(g);
+ const box=(sx,sy,sz,m,px,py,pz)=>mesh(new THREE.BoxGeometry(sx,sy,sz),m,px,py,pz,g),kind=(x+z*2)%4;
+ if(kind===0){box(2,.12,1,wood,0,1,0);for(const i of [-.85,.85])for(const j of [-.35,.35])box(.12,1,.12,dk,i,.5,j);mesh(new THREE.CylinderGeometry(.07,.07,.4),sheet,.4,1.25,0,g)}
+ else if(kind===1){box(2,.5,1.1,dk,0,.3,0);box(1.9,.25,1,sheet,0,.65,0);box(1.2,.1,1.05,cloth,-.3,.8,0);box(.45,.18,.8,sheet,.7,.86,0);box(.14,1.2,1.1,wood,1,.6,0)}
+ else if(kind===2){box(2,2.8,.15,dk,0,1.4,.4);for(let h=.3;h<2.9;h+=.8){box(2,.1,.6,wood,0,h,.15);for(let i=0;i<6;i++)box(.18,.5,.35,i%2?cloth:sheet,-.75+i*.28,h+.3,.15)}}
+ else{box(1,.12,.9,cloth,0,.7,0);box(1,1.1,.12,wood,0,1.3,.4);for(const i of [-.4,.4])for(const j of [-.35,.35])box(.1,.7,.1,dk,i,.35,j)}
+ furn.push([g.position.x,g.position.z,a?.9:1.4,a?1.4:.9,kind<2]);
+});
+const doors=free.flatMap(([x,z])=>{
+ const h=z<14&&wall(x-1,z)&&wall(x+1,z),v=z<14&&wall(x,z-1)&&wall(x,z+1);if(!h&&!v)return [];
+ const m=mesh(new THREE.BoxGeometry(h?4:.3,4,h?.3:4),planks('#8a5a2e',1,1),x*S,2,z*S);
+ mesh(new THREE.BoxGeometry(h?.2:.6,.2,h?.6:.2),mat(0xd9b45a),h?1.3:0,-.2,h?0:1.3,m);
+ return [{x,z,h,m,open:false}]});
+const shut=(x,z)=>doors.some(d=>!d.open&&Math.abs(x-d.x*S)<(d.h?2:.75)&&Math.abs(z-d.z*S)<(d.h?.75:2));
+function swing(d,o){d.open=o;d.m.visible=!o;beep(o?140:100,.25)}
+const spotsC=free.filter(([x,z])=>z<14&&(x*7+z*3)%3&&!(x===1&&z===1)&&!doors.some(d=>d.x===x&&d.z===z)&&!closets.some(c=>c.position.x===x*S&&c.position.z===z*S)&&[[1,0],[-1,0],[0,1],[0,-1]].some(([a,b])=>wall(x+a,z+b)));
+const chests=Array.from({length:14},(_,i)=>{
+ const [x,z]=spotsC[Math.floor(i*spotsC.length/14)],[a,b]=[[1,0],[-1,0],[0,1],[0,-1]].find(([a,b])=>wall(x+a,z+b));
+ const g=new THREE.Group();g.position.set(x*S+a*1.35,0,z*S+b*1.35);g.rotation.y=Math.atan2(a,b);sc.add(g);
+ mesh(new THREE.BoxGeometry(1.5,1.3,.8),planks('#4a2c17',1,1),0,.65,0,g);
+ const dr=new THREE.Group();g.add(dr);
+ mesh(new THREE.BoxGeometry(1.3,.3,.7),mat(0x8a5a2e),0,1.05,-.1,dr);
+ for(const y of [.3,.68,1.05])mesh(new THREE.SphereGeometry(.07),mat(0xd9b45a),0,y,-.47,y>1?dr:g);
+ furn.push([g.position.x,g.position.z,a?.85:1.2,a?1.2:.85]);
+ return {g,dr,a,b,open:false,gear:null}});
+function target(){
+ if(trapped)return {t:'تحرّر ('+trapped+')',f:()=>{trapped--;beep(300,.1)}};
+ if(hid&&safe&&Math.hypot(px-guard.position.x,pz-guard.position.z)<6)return {t:'اضغط مطولاً: احبس نفسك',f:()=>{}};
+ const o=!hid&&objs.find(o=>Math.hypot(px-o.x*S,pz-o.z*S)<2.3&&o.l());if(o)return {t:o.l(),f:o.f};
+ if(hid)return {t:'اخرج',f:()=>hide(null)};
+ const G=guard.position;if(!key&&crouch&&Math.hypot(px-G.x,pz-G.z)<2.8&&Math.cos(Math.atan2(px-G.x,pz-G.z)-face)<0)return {t:'اسرق المفتاح',f:()=>{key=true;belt.visible=false;beep(880,.4);say('معك المفتاح!')}};
+ const c=near();if(c)return {t:'اختبئ',f:()=>hide(c)};
+ const k=chests.find(k=>Math.hypot(px-k.g.position.x,pz-k.g.position.z)<2.3);
+ if(k&&k.open&&k.bat)return {t:'خذ البطارية',f:()=>{k.bat=false;bat=100;say('شُحن المصباح',2)}};
+ if(k&&k.gear)if(k.open)return {t:'خذ الترس',f:()=>{k.gear.visible=false;k.gear=null;got++;beep(660,.3)}};
+ if(k)return {t:k.open?'أغلق الدرج':'افتح الدرج',f:()=>{k.open=!k.open;k.dr.position.z=k.open?-.6:0;if(k.gear)k.gear.visible=k.open;noise()}};
+ const d=doors.find(d=>Math.hypot(px-d.x*S,pz-d.z*S)<3);
+ if(d&&!(d.open&&Math.abs(px-d.x*S)<2&&Math.abs(pz-d.z*S)<2))return {t:d.open?'أغلق الباب':'افتح الباب',f:()=>{swing(d,!d.open);noise()}};
+}
+function noise(){noiseAt(px,pz)}
+function hg(z){return -4*Math.max(0,Math.min(1,(z-54)/12))}
+for(let i=0;i<12;i++)mesh(new THREE.BoxGeometry(4,.33,1),planks('#8a5f38',1,1),7*S,-i/3-.33,54.5+i);
+mesh(new THREE.PlaneGeometry(60,24),planks('#2a1d12',15,6),28,-4,78).rotation.x=-Math.PI/2;
+mesh(new THREE.PlaneGeometry(60,24),mat(0x140d08),28,0,78).rotation.x=Math.PI/2;
+let crouch=false,key=false,bat=100,bottles=3,note='',noteT=0,creakAt='',squeak=0;
+const creaks=['2,2','7,2','11,7','3,11','7,8','12,11','6,19','9,17'];
+creaks.forEach(c=>{const [x,z]=c.split(',');mesh(new THREE.BoxGeometry(2.6,.04,2.6),planks('#a5774a',1,1),x*S,hg(z*S)+.02,z*S)});
+const say=(t,s=4)=>{note=t;noteT=s};
+const papers=[[3,3,'ورقة: كان حارس هذا البيت، وفقد عينه ليلة الحريق.'],[11,2,'ورقة: لم يخرج أحد من أهل البيت تلك الليلة إلا هو.'],[2,12,'ورقة: يظن كل غريب لصاً جاء يأخذ ما بقي.'],[12,21,'ورقة: المفتاح لا يفارق حزامه. اقترب من خلفه وأنت منحنٍ.']].map(([x,z,t])=>{const m=mesh(new THREE.BoxGeometry(.6,.03,.8),new THREE.MeshBasicMaterial({color:0xe8ddc0}),x*S,hg(z*S)+.08,z*S);return {m,t}});
+function noiseAt(x,z){beep(200,.3,.2);if(Math.hypot(x-guard.position.x,z-guard.position.z)<32){goal=[cell(x),cell(z)];step=null;chase=Math.max(chase,2)}}
+function throwB(){if(!run||hid||!bottles)return;bottles--;let x=px,z=pz;for(let i=0;i<28;i++){const nx=x-Math.sin(yaw)*.5,nz=z-Math.cos(yaw)*.5;if(wall(cell(nx),cell(nz))||shut(nx,nz))break;x=nx;z=nz}beep(2400,.25,.2);noiseAt(x,z);say('تحطمت الزجاجة!',2)}
+function duck(){if(!run)return;if(crouch){crouch=false;if(inFurn(px,pz)){crouch=true;return}}else crouch=true;$('c').textContent=crouch?'قف':'انحنِ'}
+$('c').onclick=duck;$('q').onclick=throwB;
+let lvl=0,trapped=0,bitten=false,holding=false,air=5,panic=0,dStep=null,dGoal=null,lx=0,lz=0,has={},code=1,hour=12,still=0,dig=0,power=true,cut=60;
+const item=(x,z,w,h,d,c)=>mesh(new THREE.BoxGeometry(w,h,d),mat(c),x*S,hg(z*S)+h/2+.02,z*S);
+const rope=item(12,3,.8,.2,.8,0xc9a86a),board=item(12,19,.5,.15,2,0xb98a50),shovel=item(3,6,.2,.15,1.6,0x8890a0),note5=item(6,8,.6,.03,.8,0xe8ddc0);
+const win1=item(13,3,.15,1.5,1.8,0x6f8fb0);win1.position.set(13*S+1.9,2,3*S);
+item(12,21,1.6,.1,1.6,0x050302);const box1=item(2,17,.8,1,.3,0x8a2f22);box1.position.y=-2.5;
+const clock=item(7,1,1.2,1.2,.2,0xd8cba8);clock.position.set(7*S,2.2,S-1.9);
+const hand=new THREE.Group();hand.position.z=.13;clock.add(hand);mesh(new THREE.BoxGeometry(.07,.5,.03),mat(0x111111),0,.22,0,hand);
+const traps=[[3,2],[8,7],[11,11],[7,19]].map(([x,z])=>{const m=mesh(new THREE.TorusGeometry(.55,.09,5,10),mat(0x9aa0a8),x*S,hg(z*S)+.1,z*S);m.rotation.x=Math.PI/2;return m});
+const dog=new THREE.Group();sc.add(dog);mesh(new THREE.BoxGeometry(.6,.6,1.3),mat(0x2e2620),0,.7,0,dog);mesh(new THREE.BoxGeometry(.45,.45,.5),mat(0x2e2620),0,1.05,.8,dog);
+for(const x of [-.2,.2]){mesh(new THREE.SphereGeometry(.06),glowM(0xffffff),x*.6,1.12,1.07,dog);for(const z of [-.5,.5])mesh(new THREE.BoxGeometry(.14,.45,.14),mat(0x1c1712),x,.22,z,dog)}
+const win=t=>{got=11;show('هربت!',t,'العب من جديد')};
+const take=(k,m,t)=>({x:m.position.x/S,z:m.position.z/S,l:()=>m.visible&&t,f:()=>{m.visible=false;has[k]=true;beep(660,.3)}});
+const objs=[take('rope',rope,'خذ الحبل'),take('board',board,'خذ اللوح'),take('shovel',shovel,'خذ المجرفة'),
+{x:6,z:8,l:()=>'اقرأ الورقة',f:()=>say('ورقة: توقفت الساعة التي في الأعلى عند '+code+'.',5)},
+{x:13,z:3,l:()=>has.rope&&has.board?'اهرب من النافذة':'النافذة: تحتاج لوحاً وحبلاً',f:()=>{if(has.rope&&has.board)win('نزلت من النافذة إلى الحديقة.')}},
+{x:12,z:21,l:()=>has.shovel?'احفر ('+(8-dig)+')':'تراب رخو: تحتاج مجرفة',f:()=>{if(!has.shovel)return;noise();if(++dig>7)win('زحفت في النفق إلى الخارج.')}},
+{x:7,z:1,l:()=>!key&&'دوّر العقارب ('+hour+')',f:()=>{hour=hour%12+1;hand.rotation.z=-hour*Math.PI/6;still=1.5;beep(900,.08)}},
+{x:2,z:17,l:()=>!power&&'أعد الكهرباء',f:()=>setPower(true)}];
+function setPower(o){power=o;cut=50+Math.random()*30;lamps.forEach(l=>l.intensity=o?.3:0);say(o?'عادت الكهرباء':'انقطعت الكهرباء! القاطع في القبو',4)}
+function rx(){rope.visible=board.visible=shovel.visible=true;has={};dig=0;code=1+Math.random()*11|0;hour=12;hand.rotation.z=0;still=0;traps.forEach(t=>t.visible=true);setPower(true);noteT=0}
+function extra(dt){
+ if((cut-=dt)<0&&power)setPower(false);
+ if(still>0&&(still-=dt)<=0&&hour===code&&!key){key=true;belt.visible=false;beep(880,.5);say('انفتح درج سري في الساعة: معك المفتاح!')}
+ if(!trapped&&traps.some(t=>{const hit=t.visible&&Math.hypot(px-t.position.x,pz-t.position.z)<1;if(hit)t.visible=false;return hit})){trapped=6;noise();say('فخ! اضغط الزر لتتحرر',3)}
+ if(hid&&safe&&Math.hypot(px-guard.position.x,pz-guard.position.z)<6){if(holding&&air>0)air-=dt;else if((panic+=dt)>2){safe=false;say('سمع أنفاسك!',2)}}else{panic=0;air=Math.min(5,air+dt)}
+ const moved=Math.hypot(px-lx,pz-lz)>dt;lx=px;lz=pz;
+ const D=dog.position,here=[cell(D.x),cell(D.z)],d=Math.hypot(px-D.x,pz-D.z);
+ if(moved&&!crouch&&d<12){dGoal=[cell(px),cell(pz)]}
+ if(!dGoal||here+''===dGoal+'')dGoal=free[Math.random()*free.length|0];
+ if(!dStep){dStep=next(here,dGoal);if(doors.some(o=>!o.open&&o.x===dStep[0]&&o.z===dStep[1])){dStep=null;dGoal=null;return}}
+ const dx=dStep[0]*S-D.x,dz=dStep[1]*S-D.z,l=Math.hypot(dx,dz),v=[2,2.6,3.1][lvl]*dt;
+ if(l<=v){D.x=dStep[0]*S;D.z=dStep[1]*S;dStep=null}else{D.x+=dx/l*v;D.z+=dz/l*v;dog.rotation.y=Math.atan2(dx,dz)}
+ D.y=hg(D.z);if(d<1.2&&!crouch&&!hid)bitten=true;
+}
+$('m').onclick=()=>{lvl=(lvl+1)%3;$('m').textContent='المستوى: '+['سهل','صعب','كابوس'][lvl];reset()};
+$('h').onpointerdown=()=>holding=true;addEventListener('pointerup',()=>holding=false);addEventListener('pointercancel',()=>holding=false);
+addEventListener('keydown',e=>{if(e.code==='Space')holding=true});addEventListener('keyup',e=>{if(e.code==='Space')holding=false});
+const ratM=mat(0x6b625c),rats=Array.from({length:10},()=>{const g=new THREE.Group(),[x,z]=free[Math.random()*free.length|0];g.position.set(x*S,.14,z*S);sc.add(g);
+ mesh(new THREE.SphereGeometry(.16,8,6),ratM,0,0,0,g).scale.z=1.9;
+ mesh(new THREE.SphereGeometry(.1,8,6),ratM,0,.05,.33,g);
+ mesh(new THREE.BoxGeometry(.03,.03,.5),mat(0xc99088),0,0,-.52,g);
+ for(const e of [-.05,.05])mesh(new THREE.SphereGeometry(.022),glowM(0xff4030),e,.09,.41,g);
+ g.a=Math.random()*7;return g});
+// المطارد: عباءة متسخة وعين واحدة وعصا
+const guard=new THREE.Group();sc.add(guard);
+const cv=document.createElement('canvas');cv.width=cv.height=128;const c2=cv.getContext('2d');c2.fillStyle='#57503f';c2.fillRect(0,0,128,128);
+for(let i=0;i<220;i++){c2.fillStyle=['#2b2418aa','#6e5a3266','#1b160faa','#47301a88'][i%4];c2.beginPath();c2.arc(Math.random()*128,Math.random()*128,Math.random()*(i%9?5:16),0,7);c2.fill()}
+const cloak=new THREE.MeshLambertMaterial({map:new THREE.CanvasTexture(cv)});
+mesh(new THREE.CylinderGeometry(.35,.85,2.3,9,1,true),cloak,0,1.15,0,guard);
+mesh(new THREE.SphereGeometry(.55,12,10),cloak,0,2.6,-.08,guard);
+mesh(new THREE.ConeGeometry(.4,.7,9),cloak,0,3.15,-.15,guard).rotation.x=-.35;
+mesh(new THREE.SphereGeometry(.38,12,10),glowM(0x0a0806),0,2.55,.17,guard);
+mesh(new THREE.SphereGeometry(.19,14,12),glowM(0xf1ead2),0,2.62,.5,guard);
+const glow=glowM(0xd81e10);mesh(new THREE.SphereGeometry(.09,10,8),glow,0,2.62,.66,guard);
+mesh(new THREE.SphereGeometry(.035),glowM(0),0,2.62,.745,guard);
+const club=new THREE.Group();club.position.set(.75,1.8,.2);guard.add(club);
+mesh(new THREE.CylinderGeometry(.14,.06,2,8),wood,0,.35,0,club);
+mesh(new THREE.SphereGeometry(.14),mat(0x9a7b5a),0,-.15,0,club);
+const lamp=new THREE.PointLight(0xd81e10,.8,9);lamp.position.set(0,2.6,.9);guard.add(lamp);
+const keyM=new THREE.MeshBasicMaterial({color:0xffd34d}),belt=new THREE.Group();belt.position.set(0,1.3,-.72);guard.add(belt);
+mesh(new THREE.TorusGeometry(.13,.04,6,12),keyM,0,0,0,belt);mesh(new THREE.BoxGeometry(.06,.4,.05),keyM,0,-.3,0,belt);
+let px,pz,yaw,pitch,lives,got,run=false,chase=0,goal,face=0,last=0,ac;
+const keys={};
+function beep(f,d=.15,v=.15){if(!ac)return;const o=ac.createOscillator(),g=ac.createGain();o.type='sawtooth';o.frequency.value=f;g.gain.value=v;g.gain.exponentialRampToValueAtTime(.001,ac.currentTime+d);o.connect(g).connect(ac.destination);o.start();o.stop(ac.currentTime+d)}
+function place(){
+ hide(null);bitten=false;trapped=0;dog.position.set(12*S,0,8*S);dStep=dGoal=null;px=start[0]*S;pz=start[1]*S;yaw=Math.PI;pitch=0;chase=0;goal=null;
+ const [x,z]=guardStarts[Math.random()*guardStarts.length|0];guard.position.set(x*S,0,z*S);
+}
+function reset(){lives=[3,2,1][lvl];got=0;doors.forEach(d=>{d.open=false;d.m.visible=true});chests.forEach(k=>{k.open=false;k.gear=null;k.dr.position.z=0});const spots=[...chests];gears.forEach((g,i)=>{if(!i){g.position.set(2*S,-2.8,20*S);g.visible=true;return}const k=spots.splice(Math.random()*spots.length|0,1)[0];k.gear=g;g.position.set(k.g.position.x-k.a*.6,1.45,k.g.position.z-k.b*.6);g.visible=false});chests.forEach(k=>k.bat=false);spots.slice(0,4).forEach(k=>k.bat=true);crouch=key=false;bat=100;bottles=3;noteT=0;creakAt='';belt.visible=true;papers.forEach(p=>p.m.visible=true);rx();$('c').textContent='انحنِ';place()}
+function show(t,d,b){run=false;$('t').textContent=t;$('d').textContent=d;$('b').textContent=b;$('msg').style.display='flex';$('stick').style.display='none';move=look=null}
+let hid=null,safe=false;
+function hide(c){
+ if(c){safe=!sees();if(safe){chase=0;goal=Math.random()<.6?[cell(c.position.x),cell(c.position.z)]:null}px=c.position.x;pz=c.position.z}
+ else if(hid)pz=hid.position.z+1.2;
+ hid=c;$('dark').style.display=c?'block':'none';
+}
+const near=()=>closets.find(c=>Math.hypot(px-c.position.x,pz-c.position.z)<2.2);
+function toggle(){if(!run)return;const a=target();if(a)a.f()}
+$('h').onclick=toggle;
+function sees(){
+ if(hid&&safe)return false;
+ if(crouch&&furn.some(f=>f[4]&&Math.abs(px-f[0])<f[2]&&Math.abs(pz-f[1])<f[3]))return false;
+ const dx=px-guard.position.x,dz=pz-guard.position.z,d=Math.hypot(dx,dz);
+ if(d>24)return false;
+ const a=Math.atan2(dx,dz)-face;
+ if(d>(crouch?1.5:4)&&Math.cos(a)<.35)return false;
+ for(let t=.5;t<d;t+=.5){const x=guard.position.x+dx*t/d,z=guard.position.z+dz*t/d;if(wall(cell(x),cell(z))||shut(x,z))return false}
+ return true;
+}
+function next(from,to){
+ const k=p=>p[0]+','+p[1],prev={[k(to)]:to},q=[to];
+ while(q.length){const c=q.shift();if(k(c)===k(from))return prev[k(c)];
+  for(const [a,b] of [[1,0],[-1,0],[0,1],[0,-1]]){const n=[c[0]+a,c[1]+b];if(!wall(...n)&&!prev[k(n)]){prev[k(n)]=c;q.push(n)}}}
+ return from;
+}
+let step=null,wait=0;
+function guardMove(dt){
+ const G=guard.position,me=[cell(px),cell(pz)];
+ if(sees()){if(chase<=0)beep(90,.8,.3);chase=5;goal=me}else chase-=dt;
+ const here=[cell(G.x),cell(G.z)];
+ if(!goal||(chase<=0&&here+''===goal+''))goal=free[Math.random()*free.length|0];
+ if(!step){step=next(here,goal)}
+ const dd=doors.find(d=>!d.open&&d.x===step[0]&&d.z===step[1]&&Math.hypot(G.x-d.x*S,G.z-d.z*S)<2.6);
+ if(dd){swing(dd,true);wait=.5}
+ if(wait>0){wait-=dt;return}
+ let dx=step[0]*S-G.x,dz=step[1]*S-G.z,d=Math.hypot(dx,dz);
+ const v=(chase>0?4.15:2.9+got*.11)*[.75,.92,1][lvl]*dt;
+ if(d<=v){G.x=step[0]*S;G.z=step[1]*S;step=null}else{G.x+=dx/d*v;G.z+=dz/d*v}
+ if(d>.01)face=Math.atan2(dx,dz);
+ guard.rotation.y=face;G.y=hg(G.z);
+ lamp.intensity=chase>0?2:.8;glow.color.set(chase>0?0xff3010:0xb3170c);
+ club.rotation.x=chase>0?Math.sin(performance.now()/110)*.9+.5:.15;
+}
+const inFurn=(x,z)=>furn.some(f=>!(crouch&&f[4])&&Math.abs(x-f[0])<f[2]&&Math.abs(z-f[1])<f[3]);
+const solid=(x,z)=>shut(x,z)||inFurn(x,z)||[-.6,.6].some(a=>[-.6,.6].some(b=>wall(cell(x+a),cell(z+b))));
+let move=null,look=null;
+addEventListener('pointerdown',e=>{
+ if(!run||e.target.tagName==='BUTTON')return;
+ if(e.pointerType==='touch'&&e.clientX<innerWidth/2){move={id:e.pointerId,x:e.clientX,y:e.clientY,dx:0,dy:0};const s=$('stick').style;s.display='block';s.left=e.clientX-45+'px';s.top=e.clientY-45+'px'}
+ else look={id:e.pointerId,x:e.clientX,y:e.clientY};
+});
+addEventListener('pointermove',e=>{
+ if(move&&e.pointerId===move.id){move.dx=Math.max(-1,Math.min(1,(e.clientX-move.x)/45));move.dy=Math.max(-1,Math.min(1,(e.clientY-move.y)/45))}
+ if(look&&e.pointerId===look.id){yaw-=(e.clientX-look.x)*.006;pitch=Math.max(-1,Math.min(1,pitch-(e.clientY-look.y)*.004));look.x=e.clientX;look.y=e.clientY}
+});
+const up=e=>{if(move&&e.pointerId===move.id){move=null;$('stick').style.display='none'}if(look&&e.pointerId===look.id)look=null};
+addEventListener('pointerup',up);addEventListener('pointercancel',up);
+addEventListener('keydown',e=>{keys[e.code]=1;if(e.code==='KeyC'&&!e.repeat)duck();if(e.code==='KeyQ'&&!e.repeat)throwB();if(e.code==='KeyE'&&!e.repeat)toggle();if(e.code.startsWith('Arrow'))e.preventDefault()});
+addEventListener('keyup',e=>keys[e.code]=0);
+$('b').onclick=()=>{
+ try{ac=ac||new (window.AudioContext||window.webkitAudioContext)();ac.resume()}catch(e){}
+ if(!lives||got>10)reset();
+ step=null;run=true;$('msg').style.display='none';$('b').blur();
+};
+reset();
+let beat=0,li=0;
+const D={};`ذو العين الواحدة|The One-Eyed Man|L’Homme à l’œil unique
+ابدأ اللعب|Start|Jouer
+المستوى: سهل|Level: Easy|Niveau : facile
+المستوى: صعب|Level: Hard|Niveau : difficile
+المستوى: كابوس|Level: Nightmare|Niveau : cauchemar
+انحنِ|Crouch|S’accroupir
+قف|Stand|Se lever
+ارمِ|Throw|Lancer
+اخرج|Get out|Sortir
+اختبئ|Hide|Se cacher
+خذ الترس|Take gear|Prendre l’engrenage
+افتح الدرج|Open drawer|Ouvrir le tiroir
+أغلق الدرج|Close drawer|Fermer le tiroir
+افتح الباب|Open door|Ouvrir la porte
+أغلق الباب|Close door|Fermer la porte
+اسرق المفتاح|Steal the key|Voler la clé
+خذ البطارية|Take battery|Prendre la pile
+تحرّر (#)|Break free (#)|Se libérer (#)
+اضغط مطولاً: احبس نفسك|Hold: hold your breath|Maintenir : retenir son souffle
+خذ الحبل|Take rope|Prendre la corde
+خذ اللوح|Take plank|Prendre la planche
+خذ المجرفة|Take shovel|Prendre la pelle
+اقرأ الورقة|Read note|Lire le papier
+اهرب من النافذة|Escape by the window|Fuir par la fenêtre
+النافذة: تحتاج لوحاً وحبلاً|Window: needs a plank and rope|Fenêtre : planche et corde requises
+احفر (#)|Dig (#)|Creuser (#)
+تراب رخو: تحتاج مجرفة|Soft soil: you need a shovel|Terre meuble : il faut une pelle
+دوّر العقارب (#)|Turn the hands (#)|Tourner les aiguilles (#)
+أعد الكهرباء|Restore power|Rétablir le courant
+التروس #/#|Gears #/#|Engrenages #/#
+معك المفتاح!|You have the key!|Vous avez la clé !
+شُحن المصباح|Lamp charged|Lampe rechargée
+تحطمت الزجاجة!|The bottle smashed!|La bouteille s’est brisée !
+صرخ الفأر!|A rat squealed!|Un rat a crié !
+صرّت الأرضية!|The floor creaked!|Le plancher a grincé !
+سمع أنفاسك!|He heard you breathe!|Il vous a entendu respirer !
+إنه قادم!|He is coming!|Il arrive !
+إلى الباب!|To the door!|Vers la porte !
+ينقصك المفتاح|You need the key|Il vous faut la clé
+انفتح درج سري في الساعة: معك المفتاح!|A secret drawer opened: you have the key!|Un tiroir secret s’ouvre : vous avez la clé !
+فخ! اضغط الزر لتتحرر|Trap! Tap to break free|Piège ! Appuyez pour vous libérer
+عادت الكهرباء|Power is back|Le courant est revenu
+انقطعت الكهرباء! القاطع في القبو|Power cut! The breaker is in the cellar|Coupure ! Le disjoncteur est à la cave
+أمسك بك!|He caught you!|Il vous a attrapé !
+انتهت اللعبة|Game over|Partie terminée
+هربت!|You escaped!|Évasion réussie !
+حاول من جديد|Try again|Réessayer
+العب من جديد|Play again|Rejouer
+نالت منك العصا.|The stick got you.|Le bâton vous a eu.
+بقيت لك # محاولة. التروس التي جمعتها ما زالت معك.|Tries left: #. You keep your gears.|Essais restants : #. Vous gardez vos engrenages.
+فتحت الباب وخرجت إلى الفجر.|You opened the door into the dawn.|Vous sortez dans l’aube.
+نزلت من النافذة إلى الحديقة.|You climbed down into the garden.|Vous descendez dans le jardin.
+زحفت في النفق إلى الخارج.|You crawled out through the tunnel.|Vous sortez en rampant par le tunnel.
+ورقة: كان حارس هذا البيت، وفقد عينه ليلة الحريق.|Note: he guarded this house and lost an eye in the fire.|Note : il gardait cette maison et perdit un œil dans l’incendie.
+ورقة: لم يخرج أحد من أهل البيت تلك الليلة إلا هو.|Note: only he got out of the house that night.|Note : lui seul sortit de la maison cette nuit-là.
+ورقة: يظن كل غريب لصاً جاء يأخذ ما بقي.|Note: he takes every stranger for a thief.|Note : il prend tout étranger pour un voleur.
+ورقة: المفتاح لا يفارق حزامه. اقترب من خلفه وأنت منحنٍ.|Note: the key is on his belt. Crouch up from behind.|Note : la clé est à sa ceinture. Approchez par derrière, accroupi.
+ورقة: توقفت الساعة التي في الأعلى عند #.|Note: the clock upstairs stopped at #.|Note : l’horloge du haut s’est arrêtée à #.`.split('\n').forEach(r=>{const a=r.split('|');D[a[0]]=a});
+for(const id of ['t','g','s','h','c','q','m','b','d']){const el=$(id);new MutationObserver(()=>{const s=el.textContent,a=D[s.replace(/\d+/g,'#')];if(li&&a){const n=s.match(/\d+/g)||[];el.textContent=a[li].replace(/#/g,()=>n.shift())}}).observe(el,{childList:true})}
+const story=['في ليلة تعرّض هذا المنزل لحريق، وفقد صاحبه عينه وعائلته. وكل لص يدخل إلى هذا المنزل لا يعيش. اجمع 10 تروس وعد إلى الباب.','One night this house caught fire, and its owner lost his eye and his family. No thief who enters it lives. Collect 10 gears and return to the door.','Une nuit, cette maison a pris feu, et son propriétaire a perdu un œil et sa famille. Aucun voleur qui y entre ne survit. Ramassez 10 engrenages et revenez à la porte.'];
+const pick=document.createElement('div');pick.style.cssText='display:flex;gap:10px;flex-wrap:wrap;justify-content:center';$('msg').append(pick);
+$('d').textContent='اختر اللغة · Language · Langue';$('b').style.display=$('m').style.display='none';
+['العربية','English','Français'].forEach((name,i)=>{const b=document.createElement('button');b.textContent=name;pick.append(b);b.onclick=()=>{li=i;pick.remove();document.documentElement.dir=i?'ltr':'rtl';
+ $('b').style.display=$('m').style.display='';$('d').textContent=story[i];
+ for(const [id,t] of [['t','ذو العين الواحدة'],['b','ابدأ اللعب'],['m','المستوى: سهل'],['c','انحنِ'],['q','ارمِ']])$(id).textContent=t}});
+function loop(t){
+ const dt=Math.min((t-last)/1000||0,.05);last=t;
+ if(run){
+  yaw+=((keys.ArrowLeft||0)-(keys.ArrowRight||0))*2.2*dt;
+  let f=(keys.KeyW||keys.ArrowUp||0)-(keys.KeyS||keys.ArrowDown||0),r=(keys.KeyD||0)-(keys.KeyA||0);
+  if(move){f=-move.dy;r=move.dx}
+  const n=Math.max(1,Math.hypot(f,r)),v=(crouch?2.2:4.2)*dt/n;
+  const mx=(-Math.sin(yaw)*f+Math.cos(yaw)*r)*v,mz=(-Math.cos(yaw)*f-Math.sin(yaw)*r)*v;
+  if(!hid&&!trapped&&!solid(px+mx,pz))px+=mx;
+  if(!hid&&!trapped&&!solid(px,pz+mz))pz+=mz;
+  rats.forEach(m=>{const p=m.position,flee=Math.hypot(p.x-px,p.z-pz)<3;
+   if(flee){if(!crouch&&!hid&&squeak<=0&&Math.hypot(p.x-px,p.z-pz)<1.5){squeak=6;beep(1800,.3,.2);noise();say('صرخ الفأر!',2)}m.a=Math.atan2(p.x-px,p.z-pz)}else if(Math.random()<dt)m.a+=Math.random()*4-2;
+   const s=(flee?5:1.4)*dt,x=p.x+Math.sin(m.a)*s,z=p.z+Math.cos(m.a)*s;
+   if(wall(cell(x),cell(z)))m.a+=2+Math.random();else{p.x=x;p.z=z;p.y=hg(z)+.14}m.rotation.y=m.a});
+  const act=target();$('h').style.display=act?'block':'none';if(act)$('h').textContent=act.t;
+  guardMove(dt);
+  gears.forEach(g=>g.rotation.y+=dt*2);
+  const g0=gears[0];if(g0.visible&&Math.hypot(px-g0.position.x,pz-g0.position.z)<1.5){g0.visible=false;got++;beep(660,.3)}
+  papers.forEach(p=>{if(p.m.visible&&Math.hypot(px-p.m.position.x,pz-p.m.position.z)<1.6){p.m.visible=false;say(p.t,7)}});
+  const at=cell(px)+','+cell(pz);if(at!==creakAt){creakAt=at;if(!crouch&&creaks.includes(at)){beep(120,.5,.3);noise();say('صرّت الأرضية!',2)}}
+  extra(dt);squeak-=dt;noteT-=dt;bat=Math.max(0,bat-dt*.6);torch.intensity=bat>0?.6:.06;
+  const d=Math.hypot(px-guard.position.x,pz-guard.position.z);
+  beat-=dt;if(d<14&&beat<0){beep(55,.12,.35);beat=.25+d/14}
+  if(run&&(bitten||(d<1.4&&!(hid&&safe)))){beep(60,1,.5);lives--;step=null;
+   if(lives){place();show('أمسك بك!','بقيت لك '+lives+' محاولة. التروس التي جمعتها ما زالت معك.','حاول من جديد')}
+   else show('انتهت اللعبة','نالت منك العصا.','العب من جديد')}
+  else if(got===10&&key&&Math.hypot(px-door.position.x,pz-door.position.z)<2){got=11;show('هربت!','فتحت الباب وخرجت إلى الفجر.','العب من جديد')}
+  $('g').textContent='التروس '+Math.min(got,10)+'/10';
+  $('l').textContent='🔋'+Math.ceil(bat)+' 🍾'+bottles+(key?' 🔑':'');
+  $('s').textContent=noteT>0?note:chase>0?'إنه قادم!':got===10?(key?'إلى الباب!':'ينقصك المفتاح'):'';
+ }
+ door.material.color.set(got>=10?0x2f9e5b:0x9b2d25);
+ if(!run)$('h').style.display=$('dark').style.display='none';
+ cam.position.set(px,hg(pz)+(crouch?1:2),pz);cam.rotation.set(pitch,yaw,0);torch.position.copy(cam.position);
+ R.render(sc,cam);requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
